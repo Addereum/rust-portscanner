@@ -5,13 +5,20 @@ mod scan;
 mod tui;
 mod utils;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::Parser;
 use tokio::sync::mpsc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let opts = cli::Opts::parse();
+
+    if opts.timeout == 0 {
+        bail!("timeout must be greater than 0 ms");
+    }
+    if opts.concurrency == 0 {
+        bail!("concurrency must be greater than 0");
+    }
 
     // If user requested TUI, run interactive TUI (with live in-TUI logging)
     if opts.tui {
