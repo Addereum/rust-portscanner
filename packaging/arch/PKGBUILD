@@ -10,6 +10,7 @@ depends=('glibc' 'gcc-libs')
 makedepends=('cargo' 'git')
 provides=('portscanner')
 replaces=('rust-portscanner')
+options=('!lto')
 source=("${pkgname}::git+${url}.git")
 sha256sums=('SKIP')
 

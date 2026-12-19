@@ -89,6 +89,7 @@ jobs:
           depends=('glibc' 'gcc-libs')
           provides=('portscanner')
           replaces=('rust-portscanner')
+          options=('!lto')
 
           build() {
             cd "\${startdir}/src-repo"
