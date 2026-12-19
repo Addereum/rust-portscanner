@@ -8,6 +8,7 @@
 // Replace println! with ratatui widgets, handle Resize, add a graceful shutdown, and for the love of kernels, use an enum for format.
 
 use crossterm::{
+    cursor,
     event::{self, Event, KeyCode, KeyEventKind},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
@@ -21,15 +22,64 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph},
 };
 use std::io;
+use std::sync::Once;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
+static PANIC_HOOK_INIT: Once = Once::new();
+
+/// Restores terminal state (disables raw mode, leaves alternate screen, shows cursor).
+/// Idempotent and best-effort so it can safely run in both the panic hook and `Drop`.
+fn restore_terminal() {
+    // Intentionally ignore I/O errors during terminal teardown (e.g. if stdout is already closed
+    // or terminal was never fully initialized).
+    let _ = disable_raw_mode();
+    let _ = execute!(io::stdout(), LeaveAlternateScreen, cursor::Show);
+}
+
+fn install_panic_hook() {
+    PANIC_HOOK_INIT.call_once(|| {
+        let original_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |panic_info| {
+            restore_terminal();
+            original_hook(panic_info);
+        }));
+    });
+}
+
+/// RAII guard that ensures the terminal is always restored when the TUI exits or unwinds.
+struct TerminalGuard {
+    terminal: Terminal<CrosstermBackend<io::Stdout>>,
+}
+
+impl TerminalGuard {
+    fn new() -> io::Result<Self> {
+        install_panic_hook();
+        enable_raw_mode()?;
+        let mut stdout = io::stdout();
+        if let Err(err) = execute!(stdout, EnterAlternateScreen) {
+            let _ = disable_raw_mode();
+            return Err(err);
+        }
+        let backend = CrosstermBackend::new(stdout);
+        match Terminal::new(backend) {
+            Ok(terminal) => Ok(Self { terminal }),
+            Err(err) => {
+                restore_terminal();
+                Err(err)
+            }
+        }
+    }
+}
+
+impl Drop for TerminalGuard {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
 pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)> {
-    enable_raw_mode()?;
-    let mut stdout = io::stdout();
-    execute!(stdout, EnterAlternateScreen)?;
-    let backend = CrosstermBackend::new(stdout);
-    let mut terminal = Terminal::new(backend)?;
+    let mut guard = TerminalGuard::new()?;
 
     let mut target = String::from("google.com");
     let mut ports = String::from("80,443");
@@ -47,7 +97,7 @@ pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)>
     });
 
     loop {
-        terminal.draw(|f| {
+        guard.terminal.draw(|f| {
             let size = f.area();
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
@@ -107,8 +157,6 @@ pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)>
             match key.kind {
                 KeyEventKind::Press | KeyEventKind::Repeat => match key.code {
                     KeyCode::Esc => {
-                        disable_raw_mode()?;
-                        execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
                         return Err(io::Error::other("Abgebrochen"));
                     }
                     KeyCode::Tab => {
@@ -123,8 +171,6 @@ pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)>
                         }
                     }
                     KeyCode::Enter => {
-                        disable_raw_mode()?;
-                        execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
                         return Ok((
                             target.clone(),
                             ports.clone(),
