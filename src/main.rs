@@ -7,45 +7,16 @@ mod utils;
 
 use anyhow::Result;
 use clap::Parser;
-use std::sync::mpsc;
+use tokio::sync::mpsc;
 
 #[tokio::main]
 async fn main() -> Result<()> {
     let opts = cli::Opts::parse();
 
-    // If user requested TUI, run TUI and collect options from it
+    // If user requested TUI, run interactive TUI (with live in-TUI logging)
     if opts.tui {
-        match tui::start_tui() {
-            Ok((target, ports, format_str, tx)) => {
-                // convert format_str to enum
-                let format = match format_str {
-                    "html" => cli::Format::Html,
-                    "zip" => cli::Format::Zip,
-                    _ => cli::Format::Txt,
-                };
-
-                // parse ports
-                let ports_vec = match utils::parse_ports(&ports) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!("Port parse error: {}", e);
-                        return Ok(());
-                    }
-                };
-
-                // expand single target (no CIDR in TUI)
-                let targets = vec![target];
-
-                let sender = Some(tx);
-                let results = scan::run_scan_async(&targets, &ports_vec, 300, 200, sender).await?;
-                io_utils::export_results(&results, format).await?;
-                return Ok(());
-            }
-            Err(e) => {
-                eprintln!("TUI error: {}", e);
-                return Ok(());
-            }
-        }
+        tui::run_tui(opts.targets, opts.ports, opts.timeout, opts.concurrency).await?;
+        return Ok(());
     }
 
     // Non-TUI CLI path
@@ -53,10 +24,10 @@ async fn main() -> Result<()> {
     let targets = cli::expand_targets(&opts.targets, 1024)?;
     let ports = utils::parse_ports(&opts.ports)?;
 
-    // Create a simple logging channel for progress (prints to stdout)
-    let (tx_log, rx_log) = mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        while let Ok(line) = rx_log.recv() {
+    // Create an async logging channel for progress (prints to stdout in CLI mode only)
+    let (tx_log, mut rx_log) = mpsc::unbounded_channel::<String>();
+    let log_task = tokio::spawn(async move {
+        while let Some(line) = rx_log.recv().await {
             println!("{}", line);
         }
     });
@@ -70,6 +41,9 @@ async fn main() -> Result<()> {
         Some(tx_log),
     )
     .await?;
+
+    // Wait for all progress log lines to be flushed before printing completion.
+    log_task.await?;
 
     // export results
     io_utils::export_results(&results, opts.format).await?;

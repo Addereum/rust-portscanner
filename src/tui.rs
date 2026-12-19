@@ -1,18 +1,13 @@
 // src/tui.rs
-
-// If you're debugging this, welcome to the funhouse.
-// WARNING: This TUI is a feral animal.
-// Spawns a logging thread that vandalizes the UI, leaks on disconnect, and
-// bricks your terminal if a butterfly sneezes.
-// TODO: use a proper app loop, draw from one place, add a drop guard, and stop busy-spinning on a dead channel.
-// Replace println! with ratatui widgets, handle Resize, add a graceful shutdown, and for the love of kernels, use an enum for format.
-
+use crate::{cli, io_utils, scan, utils};
+use anyhow::Result;
 use crossterm::{
     cursor,
-    event::{self, Event, KeyCode, KeyEventKind},
+    event::{Event, EventStream, KeyCode, KeyEventKind, KeyModifiers},
     execute,
     terminal::{EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode, enable_raw_mode},
 };
+use futures::StreamExt;
 use ratatui::{
     Terminal,
     backend::CrosstermBackend,
@@ -23,8 +18,8 @@ use ratatui::{
 };
 use std::io;
 use std::sync::Once;
-use std::sync::mpsc::{self, Receiver, Sender};
-use std::thread;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
 
 static PANIC_HOOK_INIT: Once = Once::new();
 
@@ -78,49 +73,59 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)> {
+enum ScanUpdate {
+    Done(Result<(), String>),
+}
+
+pub async fn run_tui(
+    initial_target: String,
+    initial_ports: String,
+    timeout_ms: u64,
+    concurrency: usize,
+) -> Result<()> {
     let mut guard = TerminalGuard::new()?;
 
-    let mut target = String::from("google.com");
-    let mut ports = String::from("80,443");
+    let mut target = initial_target;
+    let mut ports = initial_ports;
     let export_formats = ["txt", "html", "zip"];
     let mut selected_format = 0usize;
     let mut input_mode = 0usize;
 
-    let (tx, rx): (Sender<String>, Receiver<String>) = mpsc::channel();
+    let mut logs: Vec<String> = vec![
+        "Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string(),
+    ];
+    let mut scanning = false;
+    let mut scan_task: Option<JoinHandle<()>> = None;
 
-    // logging thread prints messages that come from scan thread
-    thread::spawn(move || {
-        while let Ok(line) = rx.recv() {
-            println!("{}", line);
-        }
-    });
+    let (log_tx, mut log_rx) = mpsc::unbounded_channel::<String>();
+    let (done_tx, mut done_rx) = mpsc::unbounded_channel::<ScanUpdate>();
+    let mut events = EventStream::new();
 
     loop {
         guard.terminal.draw(|f| {
             let size = f.area();
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
-                .margin(2)
+                .margin(1)
                 .constraints([
                     Constraint::Length(3),
                     Constraint::Length(3),
                     Constraint::Length(5),
                     Constraint::Length(1),
-                    Constraint::Min(1),
+                    Constraint::Min(5),
                 ])
                 .split(size);
 
             let target_input = Paragraph::new(Text::from(target.as_str()))
-                .style(if input_mode == 0 {
+                .style(if input_mode == 0 && !scanning {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
                 })
-                .block(Block::default().borders(Borders::ALL).title("Zielhost"));
+                .block(Block::default().borders(Borders::ALL).title("Zielhost / CIDR"));
 
             let ports_input = Paragraph::new(Text::from(ports.as_str()))
-                .style(if input_mode == 1 {
+                .style(if input_mode == 1 && !scanning {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
@@ -139,63 +144,154 @@ pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)>
             let export_list = List::new(export_items)
                 .block(Block::default().borders(Borders::ALL).title("Exportformat"));
 
-            let button = Paragraph::new(Text::from(
-                "Drücke ENTER zum Starten oder ESC zum Abbrechen",
-            ))
-            .style(Style::default().fg(Color::Blue));
+            let status_text = if scanning {
+                "Scan läuft... Drücke ESC oder Ctrl+C zum Abbrechen"
+            } else {
+                "TAB: Feld wechseln | ↑/↓: Format | ENTER: Scan starten | ESC: Beenden"
+            };
+            let button = Paragraph::new(Text::from(status_text))
+                .style(Style::default().fg(Color::Blue));
+
+            // Show the most recent log lines that fit in the log pane.
+            let visible_height = chunks[4].height.saturating_sub(2) as usize;
+            let start_idx = logs.len().saturating_sub(visible_height);
+            let log_items: Vec<ListItem> = logs[start_idx..]
+                .iter()
+                .map(|line| ListItem::new(line.as_str()))
+                .collect();
+            let log_widget = List::new(log_items)
+                .block(Block::default().borders(Borders::ALL).title("Scan-Log"));
 
             f.render_widget(target_input, chunks[0]);
             f.render_widget(ports_input, chunks[1]);
             f.render_widget(export_list, chunks[2]);
             f.render_widget(button, chunks[3]);
+            f.render_widget(log_widget, chunks[4]);
         })?;
 
-        if event::poll(std::time::Duration::from_millis(200))?
-            && let Event::Key(key) = event::read()?
-        {
-            // Only react on Press (and optionally Repeat).
-            match key.kind {
-                KeyEventKind::Press | KeyEventKind::Repeat => match key.code {
-                    KeyCode::Esc => {
-                        return Err(io::Error::other("Abgebrochen"));
+        tokio::select! {
+            maybe_log = log_rx.recv() => {
+                if let Some(line) = maybe_log {
+                    logs.push(line);
+                }
+            }
+            maybe_done = done_rx.recv() => {
+                if let Some(ScanUpdate::Done(res)) = maybe_done {
+                    scanning = false;
+                    scan_task = None;
+                    match res {
+                        Ok(()) => logs.push("Scan und Export abgeschlossen.".to_string()),
+                        Err(e) => logs.push(format!("Fehler: {}", e)),
                     }
-                    KeyCode::Tab => {
-                        input_mode = (input_mode + 1) % 2;
-                    }
-                    KeyCode::Up => {
-                        selected_format = selected_format.saturating_sub(1);
-                    }
-                    KeyCode::Down => {
-                        if selected_format < export_formats.len() - 1 {
-                            selected_format += 1;
+                }
+            }
+            maybe_event = events.next() => {
+                let Some(event_res) = maybe_event else {
+                    break;
+                };
+                match event_res? {
+                    Event::Key(key) if matches!(key.kind, KeyEventKind::Press | KeyEventKind::Repeat) => {
+                        if key.code == KeyCode::Esc
+                            || (key.code == KeyCode::Char('c')
+                                && key.modifiers.contains(KeyModifiers::CONTROL))
+                        {
+                            if let Some(handle) = scan_task.take() {
+                                handle.abort();
+                            }
+                            break;
+                        }
+
+                        if scanning {
+                            continue;
+                        }
+
+                        match key.code {
+                            KeyCode::Tab => {
+                                input_mode = (input_mode + 1) % 2;
+                            }
+                            KeyCode::Up => {
+                                selected_format = selected_format.saturating_sub(1);
+                            }
+                            KeyCode::Down => {
+                                if selected_format < export_formats.len() - 1 {
+                                    selected_format += 1;
+                                }
+                            }
+                            KeyCode::Enter => {
+                                let targets = match cli::expand_targets(&target, 1024) {
+                                    Ok(t) => t,
+                                    Err(e) => {
+                                        logs.push(format!("Ungültiges Ziel: {}", e));
+                                        continue;
+                                    }
+                                };
+                                let ports_vec = match utils::parse_ports(&ports) {
+                                    Ok(p) => p,
+                                    Err(e) => {
+                                        logs.push(format!("Ungültige Ports: {}", e));
+                                        continue;
+                                    }
+                                };
+                                let format = match export_formats[selected_format] {
+                                    "html" => cli::Format::Html,
+                                    "zip" => cli::Format::Zip,
+                                    _ => cli::Format::Txt,
+                                };
+
+                                logs.clear();
+                                logs.push(format!(
+                                    "Starte Scan für {} Ziel(e), {} Port(s)...",
+                                    targets.len(),
+                                    ports_vec.len()
+                                ));
+                                scanning = true;
+
+                                let tx = log_tx.clone();
+                                let done = done_tx.clone();
+                                scan_task = Some(tokio::spawn(async move {
+                                    let res = async {
+                                        let results = scan::run_scan_async(
+                                            &targets,
+                                            &ports_vec,
+                                            timeout_ms,
+                                            concurrency,
+                                            Some(tx),
+                                        )
+                                        .await?;
+                                        io_utils::export_results(&results, format).await?;
+                                        Ok::<(), anyhow::Error>(())
+                                    }
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                    // Receiver may be dropped if user exited the TUI while scan was running.
+                                    let _ = done.send(ScanUpdate::Done(res));
+                                }));
+                            }
+                            KeyCode::Char(c) => match input_mode {
+                                0 => target.push(c),
+                                1 => ports.push(c),
+                                _ => {}
+                            },
+                            KeyCode::Backspace => match input_mode {
+                                0 => {
+                                    target.pop();
+                                }
+                                1 => {
+                                    ports.pop();
+                                }
+                                _ => {}
+                            },
+                            _ => {}
                         }
                     }
-                    KeyCode::Enter => {
-                        return Ok((
-                            target.clone(),
-                            ports.clone(),
-                            export_formats[selected_format],
-                            tx,
-                        ));
+                    Event::Resize(_, _) => {
+                        // Next loop iteration redraws with the updated terminal area.
                     }
-                    KeyCode::Char(c) => match input_mode {
-                        0 => target.push(c),
-                        1 => ports.push(c),
-                        _ => {}
-                    },
-                    KeyCode::Backspace => match input_mode {
-                        0 => {
-                            target.pop();
-                        }
-                        1 => {
-                            ports.pop();
-                        }
-                        _ => {}
-                    },
                     _ => {}
-                },
-                _ => {} // ignore Release and other kinds
+                }
             }
         }
     }
+
+    Ok(())
 }

@@ -2,8 +2,8 @@
 use anyhow::Result;
 use futures::stream::{self, StreamExt};
 use std::collections::HashMap;
-use std::sync::mpsc::Sender;
 use std::time::Instant;
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::time::{Duration, timeout};
 
 /// Async scanner: iterate targets, scan ports concurrently.
@@ -13,7 +13,7 @@ pub async fn run_scan_async(
     ports: &[u16],
     timeout_ms: u64,
     concurrency: usize,
-    tx: Option<Sender<String>>,
+    tx: Option<UnboundedSender<String>>,
 ) -> Result<HashMap<String, Vec<(u16, bool)>>> {
     let start_all = Instant::now();
     let mut map = HashMap::new();
