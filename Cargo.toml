@@ -6,7 +6,7 @@ edition = "2024"
 authors = ["Lukas Roß <contact@lukas-ross.de>"]
 description = "Fast port scanner with TUI, export and more"
 readme = "README.md"
-license-file = "LICENSE"
+license = "GPL-3.0"
 repository = "https://github.com/Addereum/rust-portscanner"
 homepage = "https://lukas-ross.de"
 keywords = ["portscanner", "network", "tui", "cli"]
@@ -37,7 +37,7 @@ depends = ["libc6 (>= 2.27)"]
 provides = ["rupos", "portscanner"]
 conflicts = []
 replaces = ["rust-portscanner"]
-license-file = "LICENSE"
+license = "GPL-3.0"
 
 [package.metadata.generate-rpm]
 assets = [
