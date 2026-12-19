@@ -38,3 +38,11 @@ provides = ["rupos", "portscanner"]
 conflicts = []
 replaces = ["rust-portscanner"]
 license-file = "LICENSE"
+
+[package.metadata.generate-rpm]
+assets = [
+    { source = "target/x86_64-unknown-linux-gnu/release/rupos", dest = "/usr/bin/rupos", mode = "755" },
+    { source = "config.example.toml", dest = "/usr/share/doc/rupos/config.example.toml", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/rupos/README.md", mode = "644", doc = true },
+    { source = "LICENSE", dest = "/usr/share/licenses/rupos/LICENSE", mode = "644", doc = true },
+]

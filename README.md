@@ -22,7 +22,12 @@ Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm f
 
 ## Installation
 
-Prebuilt binaries and packages for **Linux (x86_64, ARM64, ARMv7)**, **Arch Linux / Omarchy**, **Debian / Ubuntu**, **macOS (Apple Silicon & Intel)**, and **Windows (x86_64)** are available on the [GitHub Releases](https://github.com/Addereum/rust-portscanner/releases/latest) page.
+### Cargo (crates.io — Linux, macOS, Windows)
+```bash
+cargo install rupos
+```
+
+Prebuilt binaries, packages, and `SHA256SUMS.txt` for **Linux (`x86_64`, `aarch64`, `armv7`, static `musl`)**, **Arch Linux / Omarchy**, **Debian / Ubuntu**, **Fedora / RHEL / openSUSE**, **Android (Termux)**, **macOS (Apple Silicon & Intel)**, and **Windows (`x86_64` & `ARM64`)** are available on the [GitHub Releases](https://github.com/Addereum/rust-portscanner/releases/latest) page.
 
 ### Arch Linux / Omarchy
 Install the prebuilt `.pkg.tar.zst` from the latest release:
@@ -36,39 +41,49 @@ makepkg -si
 ```
 
 ### Debian / Ubuntu
-Download the `.deb` package from the latest release and install:
 ```bash
 sudo dpkg -i rupos_*_amd64.deb
 ```
 
+### Fedora / RHEL / openSUSE
+```bash
+sudo dnf install ./rupos-*.x86_64.rpm
+```
+
+### Alpine Linux / Static Binary (`musl`)
+Download `rupos-x86_64-unknown-linux-musl.tar.gz` or `rupos-aarch64-unknown-linux-musl.tar.gz` from the latest release and extract `rupos`.
+
 ### Linux AppImage
-Download `Rupos-x86_64.AppImage`, make it executable, and run it:
 ```bash
 chmod +x Rupos-x86_64.AppImage
 ./Rupos-x86_64.AppImage --help
 ```
 
+### Android (Termux / CLI)
+Download `rupos-aarch64-linux-android.tar.gz` from the latest release, extract it inside Termux, and move `rupos` to `$PREFIX/bin/`:
+```bash
+tar -xzf rupos-aarch64-linux-android.tar.gz
+mv rupos "$PREFIX/bin/"
+rupos --help
+```
+*(No root required — `rupos` uses standard TCP connect sockets.)*
+
 ### macOS (Apple Silicon & Intel)
-Download `rupos-aarch64-apple-darwin.tar.gz` (Apple Silicon) or `rupos-x86_64-apple-darwin.tar.gz` (Intel) from the latest release, extract, and move `rupos` to `/usr/local/bin`:
+Download `rupos-aarch64-apple-darwin.tar.gz` (Apple Silicon) or `rupos-x86_64-apple-darwin.tar.gz` (Intel) from the latest release:
 ```bash
 tar -xzf rupos-aarch64-apple-darwin.tar.gz
 sudo mv rupos /usr/local/bin/
 ```
 
-### Windows (x86_64)
-Download `rupos-x86_64.exe` (or `rupos-x86_64-pc-windows-gnu.zip`) from the latest release and add it to your `PATH` (optionally renaming to `rupos.exe`).
+### Windows (`x86_64` & `ARM64`)
+Download `rupos-x86_64.exe` / `rupos-x86_64-pc-windows-gnu.zip` or `rupos-aarch64.exe` / `rupos-aarch64-pc-windows-msvc.zip` from the latest release and add it to your `PATH`.
 
-### Build from Source (Cargo)
+### Build from Source
 **Requirements:** Rust `1.100.1` or newer (pinned via `rust-toolchain.toml`, Edition 2024) and `cargo`.
 ```bash
 git clone https://github.com/Addereum/rust-portscanner
 cd rust-portscanner
 cargo install --path .
-```
-Or build without installing:
-```bash
-cargo build --release
-# Binary: target/release/rupos
 ```
 
 ---
