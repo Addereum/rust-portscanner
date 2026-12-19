@@ -1,12 +1,12 @@
 #!/bin/bash
 set -e
 
-APP=Portscanner
+APP=Rupos
+BIN=rupos
 ARCH=$(uname -m)
 
-# Ensure appimagetool exists (download from correct repo)
+# Ensure appimagetool exists
 if [ ! -f appimagetool-$ARCH.AppImage ]; then
-  # New repo: AppImage/appimagetool
   wget -O appimagetool-$ARCH.AppImage \
     https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-$ARCH.AppImage
   chmod +x appimagetool-$ARCH.AppImage
@@ -18,17 +18,18 @@ mkdir -p AppDir/usr/bin
 cp iconps.png AppDir/
 
 # Copy binary (make sure it's built for correct architecture)
-BINARY_PATH="${1:-target/${ARCH}-unknown-linux-gnu/release/portscanner}"
-cp "$BINARY_PATH" AppDir/usr/bin/
+BINARY_PATH="${1:-target/${ARCH}-unknown-linux-gnu/release/${BIN}}"
+cp "$BINARY_PATH" AppDir/usr/bin/${BIN}
 
 # Create .desktop
 cat > AppDir/${APP}.desktop <<EOF
 [Desktop Entry]
-Name=Portscanner
-Exec=portscanner
+Name=${APP}
+Comment=Fast async Rust port scanner with TUI
+Exec=${BIN}
 Icon=iconps
 Type=Application
-Categories=Utility;
+Categories=Utility;Network;
 Terminal=true
 EOF
 
@@ -36,7 +37,7 @@ EOF
 cat > AppDir/AppRun <<'EOF'
 #!/bin/bash
 HERE="$(dirname "$(readlink -f "$0")")"
-exec "$HERE/usr/bin/portscanner" "$@"
+exec "$HERE/usr/bin/rupos" "$@"
 EOF
 chmod +x AppDir/AppRun
 
@@ -44,6 +45,4 @@ chmod +x AppDir/AppRun
 echo "🚀 Creating AppImage..."
 ./appimagetool-$ARCH.AppImage AppDir
 
-# Rename output
-# mv *.AppImage ${APP}-${ARCH}.AppImage
 echo "✅ Done: ${APP}-${ARCH}.AppImage"

@@ -1,9 +1,9 @@
-# portscanner configuration file
+# rupos (Rust Port Scanner) configuration file
 #
 # Default location:
-#   Linux:   ~/.config/portscanner/config.toml (or $XDG_CONFIG_HOME/portscanner/config.toml)
-#   macOS:   ~/Library/Application Support/portscanner/config.toml
-#   Windows: %APPDATA%\portscanner\config.toml
+#   Linux:   ~/.config/rupos/config.toml (or $XDG_CONFIG_HOME/rupos/config.toml)
+#   macOS:   ~/Library/Application Support/rupos/config.toml
+#   Windows: %APPDATA%\rupos\config.toml
 #
 # Precedence: CLI arguments > config.toml > built-in defaults.
 # Note: Scan targets are intentionally CLI-only (-t/--targets) to prevent
@@ -23,7 +23,7 @@ format = "txt"
 
 # Optional directory for exported scan reports.
 # If commented out or omitted, reports are written to the current working directory.
-# output_dir = "/tmp/portscanner-reports"
+# output_dir = "/tmp/rupos-reports"
 
 # Start in interactive TUI mode by default (override on CLI with --tui / --no-tui)
 tui = false

@@ -1,4 +1,4 @@
-# portscanner
+# rupos (Rust Port Scanner)
 
 **A fast async port scanner with interactive TUI, CIDR support, user configuration, and TXT/HTML/ZIP export.**  
 Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm for TUI · zip for archive export · serde + toml for configuration.
@@ -14,53 +14,76 @@ Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm f
 - Configurable timeout and concurrency (`--timeout`, `--concurrency`)
 - Interactive TUI with live scan log panel and panic-safe terminal restoration
 - Export to `txt`, `html`, or `zip` with custom output path (`-o` / `--output`) or derived filenames
-- TOML user configuration (`~/.config/portscanner/config.toml`) with `--generate-config`
+- TOML user configuration (`~/.config/rupos/config.toml`) with `--generate-config`
 
 ---
 
 ## Installation
 
-### Requirements
-- Rust `1.100.1` or newer (pinned via `rust-toolchain.toml`, Edition 2024)
-- `cargo`
+Prebuilt binaries and packages for **Linux (x86_64, ARM64, ARMv7)**, **Arch Linux / Omarchy**, **Debian / Ubuntu**, **macOS (Apple Silicon & Intel)**, and **Windows (x86_64)** are available on the [GitHub Releases](https://github.com/Addereum/rust-portscanner/releases/latest) page.
 
-### Clone Repository
+### Arch Linux / Omarchy
+Install the prebuilt `.pkg.tar.zst` from the latest release:
+```bash
+sudo pacman -U rupos-*-x86_64.pkg.tar.zst
+```
+Or build directly from source using [packaging/arch/PKGBUILD](packaging/arch/PKGBUILD):
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+### Debian / Ubuntu
+Download the `.deb` package from the latest release and install:
+```bash
+sudo dpkg -i rupos_*_amd64.deb
+```
+
+### Linux AppImage
+Download `Rupos-x86_64.AppImage`, make it executable, and run it:
+```bash
+chmod +x Rupos-x86_64.AppImage
+./Rupos-x86_64.AppImage --help
+```
+
+### macOS (Apple Silicon & Intel)
+Download `rupos-aarch64-apple-darwin.tar.gz` (Apple Silicon) or `rupos-x86_64-apple-darwin.tar.gz` (Intel) from the latest release, extract, and move `rupos` to `/usr/local/bin`:
+```bash
+tar -xzf rupos-aarch64-apple-darwin.tar.gz
+sudo mv rupos /usr/local/bin/
+```
+
+### Windows (x86_64)
+Download `rupos-x86_64.exe` (or `rupos-x86_64-pc-windows-gnu.zip`) from the latest release and add it to your `PATH` (optionally renaming to `rupos.exe`).
+
+### Build from Source (Cargo)
+**Requirements:** Rust `1.100.1` or newer (pinned via `rust-toolchain.toml`, Edition 2024) and `cargo`.
 ```bash
 git clone https://github.com/Addereum/rust-portscanner
 cd rust-portscanner
+cargo install --path .
 ```
-
-### Build (Debug)
-```bash
-cargo build
-```
-
-### Build (Release)
+Or build without installing:
 ```bash
 cargo build --release
-```
-Binary is written to `target/release/portscanner`.
-
-### Install (global)
-```bash
-cargo install --path .
+# Binary: target/release/rupos
 ```
 
 ---
 
 ## Configuration
 
-`portscanner` supports an optional TOML configuration file at the platform-specific config location:
+`rupos` supports an optional TOML configuration file at the platform-specific config location:
 
-- **Linux:** `~/.config/portscanner/config.toml` (or `$XDG_CONFIG_HOME/portscanner/config.toml`)
-- **macOS:** `~/Library/Application Support/portscanner/config.toml`
-- **Windows:** `%APPDATA%\portscanner\config.toml`
+- **Linux:** `~/.config/rupos/config.toml` (or `$XDG_CONFIG_HOME/rupos/config.toml`)
+- **macOS:** `~/Library/Application Support/rupos/config.toml`
+- **Windows:** `%APPDATA%\rupos\config.toml`
 
 Generate a commented starter config:
 ```bash
-portscanner --generate-config
+rupos --generate-config
 # Overwrite an existing config:
-portscanner --generate-config --force
+rupos --generate-config --force
 ```
 
 See [config.example.toml](config.example.toml) for all supported fields and defaults.
@@ -78,67 +101,43 @@ See [config.example.toml](config.example.toml) for all supported fields and defa
 
 ### Show Help
 ```bash
-portscanner --help
+rupos --help
 ```
 
 ### Simple Scan
 ```bash
-portscanner -t 127.0.0.1 -p 22,80
+rupos -t 127.0.0.1 -p 22,80
 ```
 
 ### Multiple Targets, CIDR Subnets, and Port Ranges
 ```bash
-portscanner --targets 192.0.2.0/28,example.com --ports 22,80,443,8000-8100
+rupos --targets 192.0.2.0/28,example.com --ports 22,80,443,8000-8100
 ```
 
 ### Custom Timeout and Concurrency
 ```bash
-portscanner -t example.com -p 1-1024 --timeout 200 --concurrency 200
+rupos -t example.com -p 1-1024 --timeout 200 --concurrency 200
 ```
 
 ### Interactive TUI Mode
 ```bash
-portscanner --tui --targets 192.0.2.1 --ports 1-1024
+rupos --tui --targets 192.0.2.1 --ports 1-1024
 ```
 
-### Export Results (txt, html, zip)
+### Export Results (`txt`, `html`, `zip`)
 ```bash
-portscanner --targets example.com --ports 80,443 --format zip -o ./reports/
+rupos --targets example.com --ports 80,443 --format zip -o ./reports/
 ```
 
 ---
 
 ## Development & Debugging
 
-### Tests
 ```bash
-cargo test
-```
-
-### Formatting
-```bash
-cargo fmt
-```
-
-### Lint / Clippy
-```bash
+cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
-```
-
-### Debug Run
-```bash
+cargo test
 cargo run -- -t 127.0.0.1 -p 22,80
-```
-
----
-
-## Packaging / Debian
-
-With `cargo-deb`:
-```bash
-cargo install cargo-deb
-cargo build --release
-cargo deb --target x86_64-unknown-linux-gnu
 ```
 
 ---

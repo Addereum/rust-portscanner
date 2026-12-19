@@ -9,9 +9,10 @@ use std::str::FromStr;
 
 #[derive(Parser, Debug)]
 #[command(
+    name = "rupos",
     author,
     version,
-    about = "Portscanner CLI - supports CIDR, ports, async scanning, TUI and user config"
+    about = "rupos (Rust Port Scanner) - fast async port scanner with CIDR, TUI, export and user config"
 )]
 pub struct Opts {
     /// comma separated targets, hostnames, IPs or CIDR (e.g. 192.0.2.0/28 or example.com) [default: 127.0.0.1]
@@ -46,7 +47,7 @@ pub struct Opts {
     #[arg(long, conflicts_with = "tui")]
     pub no_tui: bool,
 
-    /// path to config file (defaults to ~/.config/portscanner/config.toml)
+    /// path to config file (defaults to ~/.config/rupos/config.toml)
     #[arg(long)]
     pub config: Option<PathBuf>,
 
