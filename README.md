@@ -14,7 +14,7 @@ Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm f
 - Filter to open ports only (`-O` / `--open-only`) and optional `--no-export` mode
 - IPv4 / IPv6 ready
 - Configurable timeout and concurrency (`--timeout`, `--concurrency`)
-- Interactive TUI with live progress bar, scrollable scan log (`PgUp`/`PgDn`), option toggles (`Ctrl+O`/`Ctrl+B`/`Ctrl+E`), and panic-safe terminal restoration
+- Interactive TUI with branding header (version & author), multi-select export formats (`Space` / `a`), live progress bar, color-coded scrollable scan log (`PgUp`/`PgDn`), option toggles (`Ctrl+O`/`Ctrl+B`/`Ctrl+E`), and panic-safe terminal restoration
 - Export to `txt`, `html`, `json`, or `zip` with custom output path (`-o` / `--output`) or derived filenames
 - TOML user configuration (`~/.config/rupos/config.toml`) with `--generate-config`
 
