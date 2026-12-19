@@ -28,7 +28,7 @@ jobs:
         run: cargo test --locked
 
   build_linux_x86:
-    name: Linux x86_64 (Binary, .deb, AppImage)
+    name: Linux x86_64 (Binary, .deb, .rpm, AppImage)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -40,6 +40,12 @@ jobs:
         run: |
           cargo install cargo-deb --locked
           cargo deb --target=x86_64-unknown-linux-gnu --no-build
+
+      - name: Build .rpm Package (x86_64)
+        run: |
+          cargo install cargo-generate-rpm --locked
+          strip -s target/x86_64-unknown-linux-gnu/release/rupos
+          cargo generate-rpm --target=x86_64-unknown-linux-gnu
 
       - name: Install libfuse2 (for AppImage)
         run: sudo apt-get update && sudo apt-get install -y libfuse2
@@ -53,12 +59,47 @@ jobs:
           cp target/x86_64-unknown-linux-gnu/release/rupos out/rupos-x86_64
           tar -C target/x86_64-unknown-linux-gnu/release -czf out/rupos-x86_64-unknown-linux-gnu.tar.gz rupos
           cp target/debian/*.deb out/
+          cp target/x86_64-unknown-linux-gnu/generate-rpm/*.rpm out/
           if [ -f Rupos-x86_64.AppImage ]; then cp Rupos-x86_64.AppImage out/; fi
           chmod +x out/rupos-x86_64 || true
 
       - uses: actions/upload-artifact@v4
         with:
           name: rupos-x86_64-unknown-linux-gnu
+          path: out/
+
+  build_linux_musl:
+    name: Linux Static musl (x86_64 & aarch64 / Alpine)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM64 linker for musl
+        run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu
+
+      - name: Setup Rust musl targets
+        run: rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+
+      - name: Build x86_64-unknown-linux-musl (static)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --locked --target x86_64-unknown-linux-musl --release --all-features
+
+      - name: Build aarch64-unknown-linux-musl (static)
+        env:
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER: aarch64-linux-gnu-gcc
+          RUSTFLAGS: "-C target-feature=+crt-static"
+        run: cargo build --locked --target aarch64-unknown-linux-musl --release --all-features
+
+      - name: Package static musl artifacts
+        run: |
+          mkdir -p out
+          tar -C target/x86_64-unknown-linux-musl/release -czf out/rupos-x86_64-unknown-linux-musl.tar.gz rupos
+          tar -C target/aarch64-unknown-linux-musl/release -czf out/rupos-aarch64-unknown-linux-musl.tar.gz rupos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rupos-linux-musl
           path: out/
 
   build_arch_x86:
@@ -172,6 +213,31 @@ jobs:
           name: rupos-armv7-unknown-linux-gnueabihf
           path: out/
 
+  build_android_arm64:
+    name: Android ARM64 (Termux / CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Build Release (aarch64-linux-android)
+        run: |
+          NDK_BIN="${ANDROID_NDK_LATEST_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android28-clang"
+          cargo build --locked --target aarch64-linux-android --release --all-features
+
+      - name: Package Android ARM64 artifacts
+        run: |
+          mkdir -p out
+          tar -C target/aarch64-linux-android/release -czf out/rupos-aarch64-linux-android.tar.gz rupos
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rupos-aarch64-linux-android
+          path: out/
+
   build_macos:
     name: macOS (Apple Silicon & Intel)
     runs-on: macos-latest
@@ -224,9 +290,33 @@ jobs:
           name: rupos-x86_64-pc-windows-gnu
           path: out/
 
+  build_windows_arm64:
+    name: Windows ARM64 (aarch64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust target
+        run: rustup target add aarch64-pc-windows-msvc
+
+      - name: Build Release
+        run: cargo build --locked --target aarch64-pc-windows-msvc --release --all-features
+
+      - name: Package Windows ARM64 artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path out | Out-Null
+          Copy-Item target/aarch64-pc-windows-msvc/release/rupos.exe out/rupos-aarch64.exe
+          Compress-Archive -Path target/aarch64-pc-windows-msvc/release/rupos.exe -DestinationPath out/rupos-aarch64-pc-windows-msvc.zip -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rupos-aarch64-pc-windows-msvc
+          path: out/
+
   release:
     name: Create GitHub Release
-    needs: [check, build_linux_x86, build_arch_x86, build_linux_arm64, build_linux_arm7, build_macos, build_windows_x86]
+    needs: [check, build_linux_x86, build_linux_musl, build_arch_x86, build_linux_arm64, build_linux_arm7, build_android_arm64, build_macos, build_windows_x86, build_windows_arm64]
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
@@ -249,8 +339,12 @@ jobs:
         with:
           path: artifacts
 
-      - name: List artifacts
-        run: ls -R artifacts
+      - name: Flatten artifacts and generate SHA256SUMS.txt
+        run: |
+          mkdir -p release-files
+          find artifacts -type f -exec cp {} release-files/ \;
+          (cd release-files && sha256sum * > SHA256SUMS.txt)
+          ls -lh release-files
 
       - name: Create rolling "latest" release (main branch)
         if: github.ref == 'refs/heads/main'
@@ -265,13 +359,16 @@ jobs:
             Branch: `${{ github.ref_name }}`
 
             **Included builds:**
-            - 🐧 Linux x86_64 (binary, `.tar.gz`, `.deb`, `.AppImage`)
+            - 🐧 Linux x86_64 (binary, `.tar.gz`, `.deb`, `.rpm`, `.AppImage`)
+            - 📦 Linux Static `musl` (`x86_64`, `aarch64` — Alpine / Docker)
             - 🏔️ Arch Linux / Omarchy x86_64 (`.pkg.tar.zst` + `PKGBUILD`)
             - 🧱 Linux ARM64 (`aarch64`) & ARMv7 (`armv7`)
+            - 🤖 Android ARM64 (`aarch64-linux-android` — Termux / CLI)
             - 🍎 macOS Apple Silicon (`aarch64`) & Intel (`x86_64`)
-            - 🪟 Windows x86_64 (`.exe` + `.zip`)
+            - 🪟 Windows `x86_64` & `ARM64` (`.exe` + `.zip`)
+            - 🔐 `SHA256SUMS.txt`
           files: |
-            artifacts/**/*
+            release-files/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -283,6 +380,6 @@ jobs:
           generate_release_notes: true
           make_latest: true
           files: |
-            artifacts/**/*
+            release-files/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
