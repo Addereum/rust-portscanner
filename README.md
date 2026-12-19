@@ -1,19 +1,21 @@
 # rupos (Rust Port Scanner)
 
-**A fast async port scanner with interactive TUI, CIDR support, user configuration, and TXT/HTML/ZIP export.**  
-Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm for TUI · zip for archive export · serde + toml for configuration.
+**A fast async port scanner with interactive TUI, CIDR support, service/banner detection, user configuration, and TXT/HTML/JSON/ZIP export.**  
+Rust · tokio (async) · clap for CLI · ipnet for CIDR · ratatui + crossterm for TUI · zip + serde_json for export · serde + toml for configuration.
 
 ---
 
 ## Features
 
-- Concurrent async TCP connect scan (`tokio`)
+- Concurrent async TCP connect scan (`tokio`) with once-per-host DNS resolution
 - Single hosts, comma-separated targets, and CIDR subnets (e.g. `192.0.2.0/28`)
-- Port lists and ranges (e.g. `22,80,8000-8100`)
+- Port lists, ranges (`22,80,8000-8100`), and `--top-ports <N>` presets (Top 100 common TCP ports)
+- Built-in service name lookup (`ssh`, `http`, `https`, `postgres`, `redis`, ...) and optional `--banner` grabbing
+- Filter to open ports only (`-O` / `--open-only`) and optional `--no-export` mode
 - IPv4 / IPv6 ready
 - Configurable timeout and concurrency (`--timeout`, `--concurrency`)
-- Interactive TUI with live scan log panel and panic-safe terminal restoration
-- Export to `txt`, `html`, or `zip` with custom output path (`-o` / `--output`) or derived filenames
+- Interactive TUI with live progress bar, scrollable scan log (`PgUp`/`PgDn`), option toggles (`Ctrl+O`/`Ctrl+B`/`Ctrl+E`), and panic-safe terminal restoration
+- Export to `txt`, `html`, `json`, or `zip` with custom output path (`-o` / `--output`) or derived filenames
 - TOML user configuration (`~/.config/rupos/config.toml`) with `--generate-config`
 
 ---
@@ -119,13 +121,19 @@ rupos --targets 192.0.2.0/28,example.com --ports 22,80,443,8000-8100
 rupos -t example.com -p 1-1024 --timeout 200 --concurrency 200
 ```
 
-### Interactive TUI Mode
+### Top 20 Common Ports, Open Only, with Banners (no file export)
 ```bash
-rupos --tui --targets 192.0.2.1 --ports 1-1024
+rupos -t 127.0.0.1 --top-ports 20 -O --banner --no-export
 ```
 
-### Export Results (`txt`, `html`, `zip`)
+### Interactive TUI Mode
 ```bash
+rupos --tui --targets 192.0.2.1 --top-ports 100
+```
+
+### Export Results (`txt`, `html`, `json`, `zip`)
+```bash
+rupos --targets example.com --ports 80,443 --format json -o ./reports/
 rupos --targets example.com --ports 80,443 --format zip -o ./reports/
 ```
 

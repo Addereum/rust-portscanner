@@ -1,6 +1,6 @@
 # Maintainer: Lukas Roß <contact@lukas-ross.de>
 pkgname=rupos
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Fast async Rust port scanner with interactive TUI, CIDR support, export, and user config"
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,7 @@ depends=('glibc' 'gcc-libs')
 makedepends=('cargo' 'git')
 provides=('portscanner')
 replaces=('rust-portscanner')
-options=('!lto')
+options=('!lto' '!debug')
 source=("${pkgname}::git+${url}.git")
 sha256sums=('SKIP')
 

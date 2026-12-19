@@ -1,5 +1,6 @@
 // src/config.rs
 use crate::cli::{ExportFormat, Opts};
+use crate::services;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::Deserialize;
 use std::fs;
@@ -20,9 +21,13 @@ pub const EXAMPLE_CONFIG: &str = include_str!("../config.example.toml");
 #[serde(deny_unknown_fields)]
 pub struct UserConfig {
     pub ports: Option<String>,
+    pub top_ports: Option<usize>,
     pub timeout: Option<u64>,
     pub concurrency: Option<usize>,
+    pub open_only: Option<bool>,
+    pub banner: Option<bool>,
     pub format: Option<ExportFormat>,
+    pub no_export: Option<bool>,
     pub output_dir: Option<PathBuf>,
     pub tui: Option<bool>,
 }
@@ -35,7 +40,10 @@ pub struct EffectiveConfig {
     pub ports: String,
     pub timeout: u64,
     pub concurrency: usize,
+    pub open_only: bool,
+    pub banner: bool,
     pub format: ExportFormat,
+    pub no_export: bool,
     pub output: Option<PathBuf>,
     pub output_dir: Option<PathBuf>,
     pub tui: bool,
@@ -117,6 +125,21 @@ pub fn generate_config_file(path: &Path, force: bool) -> Result<()> {
     Ok(())
 }
 
+fn format_top_ports(count: usize) -> Result<String> {
+    if count == 0 || count > services::TOP_100_PORTS.len() {
+        bail!(
+            "top_ports must be between 1 and {} (got {})",
+            services::TOP_100_PORTS.len(),
+            count
+        );
+    }
+    Ok(services::top_ports(count)
+        .into_iter()
+        .map(|p| p.to_string())
+        .collect::<Vec<_>>()
+        .join(","))
+}
+
 /// Resolves effective runtime configuration with precedence:
 /// CLI arguments > config file > built-in defaults.
 pub fn resolve_effective_config(opts: &Opts, cfg: &UserConfig) -> Result<EffectiveConfig> {
@@ -124,17 +147,28 @@ pub fn resolve_effective_config(opts: &Opts, cfg: &UserConfig) -> Result<Effecti
         .targets
         .clone()
         .unwrap_or_else(|| DEFAULT_TARGETS.to_string());
-    let ports = opts
-        .ports
-        .clone()
-        .or_else(|| cfg.ports.clone())
-        .unwrap_or_else(|| DEFAULT_PORTS.to_string());
+
+    let ports = if let Some(ref p) = opts.ports {
+        p.clone()
+    } else if let Some(n) = opts.top_ports {
+        format_top_ports(n)?
+    } else if let Some(ref p) = cfg.ports {
+        p.clone()
+    } else if let Some(n) = cfg.top_ports {
+        format_top_ports(n)?
+    } else {
+        DEFAULT_PORTS.to_string()
+    };
+
     let timeout = opts.timeout.or(cfg.timeout).unwrap_or(DEFAULT_TIMEOUT_MS);
     let concurrency = opts
         .concurrency
         .or(cfg.concurrency)
         .unwrap_or(DEFAULT_CONCURRENCY);
+    let open_only = opts.open_only || cfg.open_only.unwrap_or(false);
+    let banner = opts.banner || cfg.banner.unwrap_or(false);
     let format = opts.format.or(cfg.format).unwrap_or(DEFAULT_FORMAT);
+    let no_export = opts.no_export || cfg.no_export.unwrap_or(false);
     let tui = if opts.tui {
         true
     } else if opts.no_tui {
@@ -155,7 +189,10 @@ pub fn resolve_effective_config(opts: &Opts, cfg: &UserConfig) -> Result<Effecti
         ports,
         timeout,
         concurrency,
+        open_only,
+        banner,
         format,
+        no_export,
         output: opts.output.clone(),
         output_dir: cfg.output_dir.clone(),
         tui,
@@ -171,21 +208,29 @@ mod tests {
     fn example_config_parses_cleanly() {
         let parsed = parse_config_str(EXAMPLE_CONFIG, Path::new("config.example.toml")).unwrap();
         assert_eq!(parsed.ports.as_deref(), Some("80,443"));
+        assert_eq!(parsed.top_ports, None);
         assert_eq!(parsed.timeout, Some(300));
         assert_eq!(parsed.concurrency, Some(200));
+        assert_eq!(parsed.open_only, Some(false));
+        assert_eq!(parsed.banner, Some(false));
         assert_eq!(parsed.format, Some(ExportFormat::Txt));
+        assert_eq!(parsed.no_export, Some(false));
         assert_eq!(parsed.output_dir, None);
         assert_eq!(parsed.tui, Some(false));
     }
 
     #[test]
     fn partial_config_falls_back_to_defaults() {
-        let partial =
-            parse_config_str("timeout = 500\nformat = \"html\"\n", Path::new("test.toml")).unwrap();
+        let partial = parse_config_str(
+            "timeout = 500\nformat = \"json\"\nopen_only = true\n",
+            Path::new("test.toml"),
+        )
+        .unwrap();
         let opts = Opts::parse_from(["rupos"]);
         let eff = resolve_effective_config(&opts, &partial).unwrap();
         assert_eq!(eff.timeout, 500);
-        assert_eq!(eff.format, ExportFormat::Html);
+        assert_eq!(eff.format, ExportFormat::Json);
+        assert!(eff.open_only);
         assert_eq!(eff.ports, DEFAULT_PORTS);
         assert_eq!(eff.concurrency, DEFAULT_CONCURRENCY);
         assert!(!eff.tui);
@@ -217,6 +262,9 @@ tui = true
             "10",
             "--format",
             "zip",
+            "--open-only",
+            "--banner",
+            "--no-export",
             "--no-tui",
         ]);
 
@@ -226,7 +274,19 @@ tui = true
         assert_eq!(eff.timeout, 100);
         assert_eq!(eff.concurrency, 10);
         assert_eq!(eff.format, ExportFormat::Zip);
+        assert!(eff.open_only);
+        assert!(eff.banner);
+        assert!(eff.no_export);
         assert!(!eff.tui);
+    }
+
+    #[test]
+    fn top_ports_flag_resolves_port_list() {
+        let opts = Opts::parse_from(["rupos", "--top-ports", "5"]);
+        let eff = resolve_effective_config(&opts, &UserConfig::default()).unwrap();
+        let list: Vec<&str> = eff.ports.split(',').collect();
+        assert_eq!(list.len(), 5);
+        assert!(list.contains(&"80"));
     }
 
     #[test]

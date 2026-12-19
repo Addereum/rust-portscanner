@@ -12,14 +12,26 @@
 # Default ports or port ranges to scan (e.g. "22,80,443,8000-8100")
 ports = "80,443"
 
+# Alternatively, scan the top N most common TCP ports (1..=100) when `ports` is omitted:
+# top_ports = 20
+
 # Connection timeout per port in milliseconds (must be > 0)
 timeout = 300
 
 # Maximum number of concurrent TCP connect attempts (must be > 0)
 concurrency = 200
 
-# Default export format: "txt", "html", or "zip"
+# Show and export only open ports (-O / --open-only)
+open_only = false
+
+# Attempt lightweight banner grabbing on open ports (--banner)
+banner = false
+
+# Default export format: "txt", "html", "json", or "zip"
 format = "txt"
+
+# Skip writing any export file (--no-export)
+no_export = false
 
 # Optional directory for exported scan reports.
 # If commented out or omitted, reports are written to the current working directory.

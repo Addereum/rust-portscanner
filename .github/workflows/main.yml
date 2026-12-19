@@ -3,6 +3,7 @@ name: CI
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
   workflow_dispatch:
@@ -89,7 +90,7 @@ jobs:
           depends=('glibc' 'gcc-libs')
           provides=('portscanner')
           replaces=('rust-portscanner')
-          options=('!lto')
+          options=('!lto' '!debug')
 
           build() {
             cd "\${startdir}/src-repo"
@@ -227,18 +228,20 @@ jobs:
     name: Create GitHub Release
     needs: [check, build_linux_x86, build_arch_x86, build_linux_arm64, build_linux_arm7, build_macos, build_windows_x86]
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     permissions:
       contents: write
 
     steps:
-      - name: Delete previous "latest" release (if exists)
+      - name: Delete previous "latest" release (main branch only)
+        if: github.ref == 'refs/heads/main'
         uses: dev-drprasad/delete-tag-and-release@v1.0
         with:
           tag_name: latest
           github_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Wait for GitHub propagation
+        if: github.ref == 'refs/heads/main'
         run: sleep 10
 
       - name: Download all build artifacts
@@ -249,7 +252,8 @@ jobs:
       - name: List artifacts
         run: ls -R artifacts
 
-      - name: Create new "latest" release
+      - name: Create rolling "latest" release (main branch)
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -266,6 +270,18 @@ jobs:
             - 🧱 Linux ARM64 (`aarch64`) & ARMv7 (`armv7`)
             - 🍎 macOS Apple Silicon (`aarch64`) & Intel (`x86_64`)
             - 🪟 Windows x86_64 (`.exe` + `.zip`)
+          files: |
+            artifacts/**/*
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Create versioned release (v* tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "rupos ${{ github.ref_name }}"
+          generate_release_notes: true
+          make_latest: true
           files: |
             artifacts/**/*
         env:
