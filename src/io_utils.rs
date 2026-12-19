@@ -94,7 +94,10 @@ pub fn make_html(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
     html.push_str(r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Portscan</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #ddd}th{background:#0078d4;color:#fff}</style></head><body>"#);
     for target in targets {
         let vec = &results[target];
-        html.push_str(&format!("<h2>Scan results for {}</h2>", escape_html(target)));
+        html.push_str(&format!(
+            "<h2>Scan results for {}</h2>",
+            escape_html(target)
+        ));
         html.push_str("<table><thead><tr><th>Port</th><th>Status</th></tr></thead><tbody>");
         for (port, open) in vec {
             let status = if *open {

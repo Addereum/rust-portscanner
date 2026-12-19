@@ -112,9 +112,8 @@ pub async fn run_tui(
     let mut selected_format = initial_format;
     let mut active_field = InputField::Target;
 
-    let mut logs: Vec<String> = vec![
-        "Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string(),
-    ];
+    let mut logs: Vec<String> =
+        vec!["Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string()];
     let mut scanning = false;
     let mut scan_task: Option<JoinHandle<()>> = None;
 
@@ -143,7 +142,11 @@ pub async fn run_tui(
                 } else {
                     Style::default()
                 })
-                .block(Block::default().borders(Borders::ALL).title("Zielhost / CIDR"));
+                .block(
+                    Block::default()
+                        .borders(Borders::ALL)
+                        .title("Zielhost / CIDR"),
+                );
 
             let ports_input = Paragraph::new(Text::from(ports.as_str()))
                 .style(if active_field == InputField::Ports && !scanning {
@@ -156,7 +159,11 @@ pub async fn run_tui(
             let export_items: Vec<ListItem> = ExportFormat::ALL
                 .iter()
                 .map(|&fmt| {
-                    let prefix = if fmt == selected_format { "[x] " } else { "[ ] " };
+                    let prefix = if fmt == selected_format {
+                        "[x] "
+                    } else {
+                        "[ ] "
+                    };
                     ListItem::new(format!("{}{}", prefix, fmt))
                 })
                 .collect();
@@ -169,8 +176,8 @@ pub async fn run_tui(
             } else {
                 "TAB: Feld wechseln | ↑/↓: Format | ENTER: Scan starten | ESC: Beenden"
             };
-            let button = Paragraph::new(Text::from(status_text))
-                .style(Style::default().fg(Color::Blue));
+            let button =
+                Paragraph::new(Text::from(status_text)).style(Style::default().fg(Color::Blue));
 
             // Show the most recent log lines that fit in the log pane.
             let visible_height = chunks[4].height.saturating_sub(2) as usize;
