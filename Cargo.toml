@@ -37,7 +37,7 @@ depends = ["libc6 (>= 2.27)"]
 provides = ["rupos", "portscanner"]
 conflicts = []
 replaces = ["rust-portscanner"]
-license = "GPL-3.0"
+license-file = "LICENSE"
 
 [package.metadata.generate-rpm]
 assets = [
