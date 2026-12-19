@@ -1,5 +1,8 @@
 // src/tui.rs
-use crate::{cli, io_utils, scan, utils};
+use crate::{
+    cli::{self, ExportFormat},
+    io_utils, scan, utils,
+};
 use anyhow::Result;
 use crossterm::{
     cursor,
@@ -80,6 +83,7 @@ enum ScanUpdate {
 pub async fn run_tui(
     initial_target: String,
     initial_ports: String,
+    initial_format: ExportFormat,
     timeout_ms: u64,
     concurrency: usize,
 ) -> Result<()> {
@@ -87,8 +91,7 @@ pub async fn run_tui(
 
     let mut target = initial_target;
     let mut ports = initial_ports;
-    let export_formats = ["txt", "html", "zip"];
-    let mut selected_format = 0usize;
+    let mut selected_format = initial_format;
     let mut input_mode = 0usize;
 
     let mut logs: Vec<String> = vec![
@@ -132,12 +135,11 @@ pub async fn run_tui(
                 })
                 .block(Block::default().borders(Borders::ALL).title("Ports"));
 
-            let export_items: Vec<ListItem> = export_formats
+            let export_items: Vec<ListItem> = ExportFormat::ALL
                 .iter()
-                .enumerate()
-                .map(|(i, fmt)| {
-                    let prefix = if i == selected_format { "[x] " } else { "[ ] " };
-                    ListItem::new(prefix.to_string() + fmt)
+                .map(|&fmt| {
+                    let prefix = if fmt == selected_format { "[x] " } else { "[ ] " };
+                    ListItem::new(format!("{}{}", prefix, fmt))
                 })
                 .collect();
 
@@ -210,12 +212,10 @@ pub async fn run_tui(
                                 input_mode = (input_mode + 1) % 2;
                             }
                             KeyCode::Up => {
-                                selected_format = selected_format.saturating_sub(1);
+                                selected_format = selected_format.prev();
                             }
                             KeyCode::Down => {
-                                if selected_format < export_formats.len() - 1 {
-                                    selected_format += 1;
-                                }
+                                selected_format = selected_format.next();
                             }
                             KeyCode::Enter => {
                                 let targets = match cli::expand_targets(&target, 1024) {
@@ -232,11 +232,7 @@ pub async fn run_tui(
                                         continue;
                                     }
                                 };
-                                let format = match export_formats[selected_format] {
-                                    "html" => cli::Format::Html,
-                                    "zip" => cli::Format::Zip,
-                                    _ => cli::Format::Txt,
-                                };
+                                let format = selected_format;
 
                                 logs.clear();
                                 logs.push(format!(

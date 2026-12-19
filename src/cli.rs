@@ -1,7 +1,8 @@
 // src/cli.rs
 use anyhow::{Result, bail};
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use ipnet::IpNet;
+use std::fmt;
 use std::str::FromStr;
 
 #[derive(Parser, Debug)]
@@ -28,29 +29,66 @@ pub struct Opts {
     pub concurrency: usize,
 
     /// export format: txt|html|zip
-    #[arg(long, default_value = "txt")]
-    pub format: Format,
+    #[arg(long, value_enum, default_value_t = ExportFormat::Txt)]
+    pub format: ExportFormat,
 
     /// start TUI (interactive)
     #[arg(long)]
     pub tui: bool,
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum Format {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ExportFormat {
     Txt,
     Html,
     Zip,
 }
 
-impl FromStr for Format {
+impl ExportFormat {
+    pub const ALL: [ExportFormat; 3] = [ExportFormat::Txt, ExportFormat::Html, ExportFormat::Zip];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            ExportFormat::Txt => "txt",
+            ExportFormat::Html => "html",
+            ExportFormat::Zip => "zip",
+        }
+    }
+
+    pub fn prev(self) -> Self {
+        match self {
+            ExportFormat::Txt => ExportFormat::Txt,
+            ExportFormat::Html => ExportFormat::Txt,
+            ExportFormat::Zip => ExportFormat::Html,
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            ExportFormat::Txt => ExportFormat::Html,
+            ExportFormat::Html => ExportFormat::Zip,
+            ExportFormat::Zip => ExportFormat::Zip,
+        }
+    }
+}
+
+impl fmt::Display for ExportFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.extension())
+    }
+}
+
+impl FromStr for ExportFormat {
     type Err = String;
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        match s.to_lowercase().as_str() {
-            "txt" => Ok(Format::Txt),
-            "html" => Ok(Format::Html),
-            "zip" => Ok(Format::Zip),
-            _ => Err(format!("unknown format: {}", s)),
+        match s.trim().to_ascii_lowercase().as_str() {
+            "txt" => Ok(ExportFormat::Txt),
+            "html" => Ok(ExportFormat::Html),
+            "zip" => Ok(ExportFormat::Zip),
+            _ => Err(format!(
+                "unknown export format '{}' (expected: txt, html, zip)",
+                s
+            )),
         }
     }
 }
@@ -114,5 +152,18 @@ mod tests {
         assert_eq!(single, vec!["127.0.0.1"]);
 
         assert!(expand_targets("10.0.0.0/16", 1024).is_err());
+    }
+
+    #[test]
+    fn export_format_roundtrip_and_navigation() {
+        for fmt in ExportFormat::ALL {
+            let parsed: ExportFormat = fmt.to_string().parse().unwrap();
+            assert_eq!(parsed, fmt);
+        }
+        assert_eq!("HTML".parse::<ExportFormat>().unwrap(), ExportFormat::Html);
+        assert!("pdf".parse::<ExportFormat>().is_err());
+        assert_eq!(ExportFormat::Txt.next(), ExportFormat::Html);
+        assert_eq!(ExportFormat::Html.next(), ExportFormat::Zip);
+        assert_eq!(ExportFormat::Zip.prev(), ExportFormat::Html);
     }
 }

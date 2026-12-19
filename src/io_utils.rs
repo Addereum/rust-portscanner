@@ -1,4 +1,5 @@
 // src/io_utils.rs
+use crate::cli::ExportFormat;
 use anyhow::Result;
 use std::collections::HashMap;
 use std::io::Write;
@@ -50,18 +51,18 @@ pub fn make_html(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
 /// Uses async fs for txt/html and spawn_blocking for zip creation.
 pub async fn export_results(
     results: &HashMap<String, Vec<(u16, bool)>>,
-    format: super::cli::Format,
+    format: ExportFormat,
 ) -> Result<()> {
     match format {
-        super::cli::Format::Txt => {
+        ExportFormat::Txt => {
             let txt = make_txt(results);
             fs::write("scan.txt", txt).await?;
         }
-        super::cli::Format::Html => {
+        ExportFormat::Html => {
             let html = make_html(results);
             fs::write("scan.html", html).await?;
         }
-        super::cli::Format::Zip => {
+        ExportFormat::Zip => {
             let txt = make_txt(results);
             let html = make_html(results);
             // blocking zip creation

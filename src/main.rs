@@ -22,7 +22,14 @@ async fn main() -> Result<()> {
 
     // If user requested TUI, run interactive TUI (with live in-TUI logging)
     if opts.tui {
-        tui::run_tui(opts.targets, opts.ports, opts.timeout, opts.concurrency).await?;
+        tui::run_tui(
+            opts.targets,
+            opts.ports,
+            opts.format,
+            opts.timeout,
+            opts.concurrency,
+        )
+        .await?;
         return Ok(());
     }
 
