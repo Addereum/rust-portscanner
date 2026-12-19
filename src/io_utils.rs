@@ -1,7 +1,10 @@
 // src/io_utils.rs
 use crate::cli::ExportFormat;
+use crate::scan::PortResult;
 use anyhow::Result;
-use std::collections::HashMap;
+use chrono::Local;
+use serde::Serialize;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tokio::fs;
@@ -64,7 +67,7 @@ pub fn resolve_output_path(
 }
 
 /// Formats scan results into plain text (targets sorted alphabetically).
-pub fn make_txt(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
+pub fn make_txt(results: &HashMap<String, Vec<PortResult>>) -> String {
     let mut targets: Vec<&String> = results.keys().collect();
     targets.sort();
 
@@ -72,12 +75,20 @@ pub fn make_txt(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
     for target in targets {
         let vec = &results[target];
         out.push_str(&format!("Scan for: {}\n\n", target));
-        for (port, open) in vec {
-            out.push_str(&format!(
-                "Port {}: {}\n",
-                port,
-                if *open { "open" } else { "closed" }
-            ));
+        for res in vec {
+            let svc = res.service.map(|s| format!(" ({})", s)).unwrap_or_default();
+            let status = if res.open { "open" } else { "closed" };
+            match &res.banner {
+                Some(banner) => {
+                    out.push_str(&format!(
+                        "Port {}{}: {} — {}\n",
+                        res.port, svc, status, banner
+                    ));
+                }
+                None => {
+                    out.push_str(&format!("Port {}{}: {}\n", res.port, svc, status));
+                }
+            }
         }
         out.push('\n');
     }
@@ -85,27 +96,40 @@ pub fn make_txt(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
 }
 
 /// Formats scan results into HTML (targets sorted alphabetically, HTML-escaped).
-pub fn make_html(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
-    use chrono::Local;
+pub fn make_html(results: &HashMap<String, Vec<PortResult>>) -> String {
     let mut targets: Vec<&String> = results.keys().collect();
     targets.sort();
 
     let mut html = String::new();
-    html.push_str(r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Portscan</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #ddd}th{background:#0078d4;color:#fff}</style></head><body>"#);
+    html.push_str(r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>rupos Portscan</title><style>body{font-family:Segoe UI,Arial,sans-serif;margin:20px}table{border-collapse:collapse;width:100%}th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left}th{background:#0078d4;color:#fff}code{background:#f3f3f3;padding:2px 4px;border-radius:3px}</style></head><body>"#);
     for target in targets {
         let vec = &results[target];
         html.push_str(&format!(
             "<h2>Scan results for {}</h2>",
             escape_html(target)
         ));
-        html.push_str("<table><thead><tr><th>Port</th><th>Status</th></tr></thead><tbody>");
-        for (port, open) in vec {
-            let status = if *open {
+        html.push_str(
+            "<table><thead><tr><th>Port</th><th>Service</th><th>Status</th><th>Banner</th></tr></thead><tbody>",
+        );
+        for res in vec {
+            let status = if res.open {
                 "<span style=\"color:#008000;font-weight:bold\">Open</span>"
             } else {
                 "<span style=\"color:#c00;font-weight:bold\">Closed</span>"
             };
-            html.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", port, status));
+            let svc = res.service.unwrap_or("-");
+            let banner = res
+                .banner
+                .as_deref()
+                .map(|b| format!("<code>{}</code>", escape_html(b)))
+                .unwrap_or_else(|| "-".to_string());
+            html.push_str(&format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                res.port,
+                escape_html(svc),
+                status,
+                banner
+            ));
         }
         html.push_str("</tbody></table>");
     }
@@ -116,11 +140,30 @@ pub fn make_html(results: &HashMap<String, Vec<(u16, bool)>>) -> String {
     html
 }
 
+#[derive(Serialize)]
+struct JsonReport<'a> {
+    generated_at: String,
+    targets: BTreeMap<&'a str, &'a [PortResult]>,
+}
+
+/// Formats scan results into pretty-printed JSON (targets sorted alphabetically).
+pub fn make_json(results: &HashMap<String, Vec<PortResult>>) -> Result<String> {
+    let mut targets = BTreeMap::new();
+    for (target, ports) in results {
+        targets.insert(target.as_str(), ports.as_slice());
+    }
+    let report = JsonReport {
+        generated_at: Local::now().to_rfc3339(),
+        targets,
+    };
+    Ok(serde_json::to_string_pretty(&report)?)
+}
+
 /// Export results according to chosen format and output path.
-/// Uses async fs for txt/html and spawn_blocking for zip creation.
+/// Uses async fs for txt/html/json and spawn_blocking for zip creation.
 /// Returns the path of the written file.
 pub async fn export_results(
-    results: &HashMap<String, Vec<(u16, bool)>>,
+    results: &HashMap<String, Vec<PortResult>>,
     format: ExportFormat,
     explicit_output: Option<&Path>,
     output_dir: Option<&Path>,
@@ -143,9 +186,14 @@ pub async fn export_results(
             let html = make_html(results);
             fs::write(&out_path, html).await?;
         }
+        ExportFormat::Json => {
+            let json = make_json(results)?;
+            fs::write(&out_path, json).await?;
+        }
         ExportFormat::Zip => {
             let txt = make_txt(results);
             let html = make_html(results);
+            let json = make_json(results)?;
             let zip_path = out_path.clone();
             let stem = out_path
                 .file_stem()
@@ -162,6 +210,8 @@ pub async fn export_results(
                 zip.write_all(txt.as_bytes())?;
                 zip.start_file(format!("{}.html", stem), options)?;
                 zip.write_all(html.as_bytes())?;
+                zip.start_file(format!("{}.json", stem), options)?;
+                zip.write_all(json.as_bytes())?;
                 zip.finish()?;
                 Ok(())
             })
@@ -176,6 +226,28 @@ pub async fn export_results(
 mod tests {
     use super::*;
 
+    fn sample_results() -> HashMap<String, Vec<PortResult>> {
+        let mut map = HashMap::new();
+        map.insert(
+            "127.0.0.1".to_string(),
+            vec![
+                PortResult {
+                    port: 22,
+                    open: true,
+                    service: Some("ssh"),
+                    banner: Some("SSH-2.0-OpenSSH_9.9".to_string()),
+                },
+                PortResult {
+                    port: 80,
+                    open: false,
+                    service: Some("http"),
+                    banner: None,
+                },
+            ],
+        );
+        map
+    }
+
     #[test]
     fn sanitize_filename_handles_cidr_and_special_chars() {
         assert_eq!(sanitize_filename_part("192.168.1.0/24"), "192.168.1.0_24");
@@ -188,9 +260,9 @@ mod tests {
         let p = resolve_output_path(None, None, "192.168.1.0/24", ExportFormat::Html);
         assert_eq!(p, PathBuf::from("scan_192.168.1.0_24.html"));
 
-        let explicit = Path::new("/tmp/custom_report.zip");
-        let p2 = resolve_output_path(Some(explicit), None, "127.0.0.1", ExportFormat::Zip);
-        assert_eq!(p2, PathBuf::from("/tmp/custom_report.zip"));
+        let explicit = Path::new("/tmp/custom_report.json");
+        let p2 = resolve_output_path(Some(explicit), None, "127.0.0.1", ExportFormat::Json);
+        assert_eq!(p2, PathBuf::from("/tmp/custom_report.json"));
 
         let p3 = resolve_output_path(
             None,
@@ -202,11 +274,32 @@ mod tests {
     }
 
     #[test]
-    fn make_html_escapes_target_name() {
+    fn make_html_escapes_target_and_banner() {
         let mut map = HashMap::new();
-        map.insert("<script>".to_string(), vec![(80, true)]);
+        map.insert(
+            "<script>".to_string(),
+            vec![PortResult {
+                port: 80,
+                open: true,
+                service: Some("http"),
+                banner: Some("<b>hi</b>".to_string()),
+            }],
+        );
         let html = make_html(&map);
         assert!(html.contains("&lt;script&gt;"));
+        assert!(html.contains("&lt;b&gt;hi&lt;/b&gt;"));
         assert!(!html.contains("<h2>Scan results for <script>"));
+    }
+
+    #[test]
+    fn make_json_outputs_valid_structured_json() {
+        let json = make_json(&sample_results()).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(val["targets"]["127.0.0.1"][0]["port"], 22);
+        assert_eq!(val["targets"]["127.0.0.1"][0]["service"], "ssh");
+        assert_eq!(
+            val["targets"]["127.0.0.1"][0]["banner"],
+            "SSH-2.0-OpenSSH_9.9"
+        );
     }
 }

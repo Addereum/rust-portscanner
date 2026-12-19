@@ -3,11 +3,13 @@ mod cli;
 mod config;
 mod io_utils;
 mod scan;
+mod services;
 mod tui;
 mod utils;
 
 use anyhow::Result;
 use clap::Parser;
+use scan::{ScanEvent, ScanOptions};
 use tokio::sync::mpsc;
 
 #[tokio::main]
@@ -28,51 +30,63 @@ async fn main() -> Result<()> {
     let user_cfg = config::load_config(&config_path, config_required)?;
     let cfg = config::resolve_effective_config(&opts, &user_cfg)?;
 
-    // If TUI is enabled, run interactive TUI (with live in-TUI logging)
+    // If TUI is enabled, run interactive TUI (with live in-TUI logging & progress bar)
     if cfg.tui {
-        tui::run_tui(
-            cfg.targets,
-            cfg.ports,
-            cfg.format,
-            cfg.timeout,
-            cfg.concurrency,
-            cfg.output,
-            cfg.output_dir,
-        )
+        tui::run_tui(tui::TuiConfig {
+            initial_target: cfg.targets,
+            initial_ports: cfg.ports,
+            initial_format: cfg.format,
+            timeout_ms: cfg.timeout,
+            concurrency: cfg.concurrency,
+            open_only: cfg.open_only,
+            grab_banner: cfg.banner,
+            no_export: cfg.no_export,
+            output: cfg.output,
+            output_dir: cfg.output_dir,
+        })
         .await?;
         return Ok(());
     }
 
     // Non-TUI CLI path
-    // Expand targets (max 1024 host entries by default)
     let targets = cli::expand_targets(&cfg.targets, 1024)?;
     let ports = utils::parse_ports(&cfg.ports)?;
 
-    // Create an async logging channel for progress (prints to stdout in CLI mode only)
-    let (tx_log, mut rx_log) = mpsc::unbounded_channel::<String>();
+    // Create an async event channel for progress (prints log lines to stdout in CLI mode)
+    let (tx_ev, mut rx_ev) = mpsc::unbounded_channel::<ScanEvent>();
     let log_task = tokio::spawn(async move {
-        while let Some(line) = rx_log.recv().await {
-            println!("{}", line);
+        while let Some(ev) = rx_ev.recv().await {
+            if let ScanEvent::Log(line) = ev {
+                println!("{}", line);
+            }
         }
     });
 
-    // run async scan
-    let results =
-        scan::run_scan_async(&targets, &ports, cfg.timeout, cfg.concurrency, Some(tx_log)).await?;
+    let scan_opts = ScanOptions {
+        timeout_ms: cfg.timeout,
+        concurrency: cfg.concurrency,
+        open_only: cfg.open_only,
+        grab_banner: cfg.banner,
+    };
+
+    let results = scan::run_scan_async(&targets, &ports, scan_opts, Some(tx_ev)).await?;
 
     // Wait for all progress log lines to be flushed before printing completion.
     log_task.await?;
 
-    // export results
-    let written = io_utils::export_results(
-        &results,
-        cfg.format,
-        cfg.output.as_deref(),
-        cfg.output_dir.as_deref(),
-        &cfg.targets,
-    )
-    .await?;
+    if cfg.no_export {
+        println!("Done.");
+    } else {
+        let written = io_utils::export_results(
+            &results,
+            cfg.format,
+            cfg.output.as_deref(),
+            cfg.output_dir.as_deref(),
+            &cfg.targets,
+        )
+        .await?;
+        println!("Done. Exported to {}", written.display());
+    }
 
-    println!("Done. Exported to {}", written.display());
     Ok(())
 }

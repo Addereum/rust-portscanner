@@ -1,7 +1,9 @@
 // src/tui.rs
 use crate::{
     cli::{self, ExportFormat},
-    io_utils, scan, utils,
+    io_utils,
+    scan::{self, ScanEvent, ScanOptions},
+    utils,
 };
 use anyhow::Result;
 use crossterm::{
@@ -17,7 +19,7 @@ use ratatui::{
     layout::{Constraint, Direction, Layout},
     style::{Color, Style},
     text::Text,
-    widgets::{Block, Borders, List, ListItem, Paragraph},
+    widgets::{Block, Borders, Gauge, List, ListItem, Paragraph},
 };
 use std::io;
 use std::path::PathBuf;
@@ -57,6 +59,7 @@ impl TerminalGuard {
         enable_raw_mode()?;
         let mut stdout = io::stdout();
         if let Err(err) = execute!(stdout, EnterAlternateScreen) {
+            // Best-effort rollback of raw mode if entering alternate screen fails.
             let _ = disable_raw_mode();
             return Err(err);
         }
@@ -92,32 +95,46 @@ impl InputField {
     }
 }
 
-enum ScanUpdate {
-    Done(Result<PathBuf, String>),
+pub struct TuiConfig {
+    pub initial_target: String,
+    pub initial_ports: String,
+    pub initial_format: ExportFormat,
+    pub timeout_ms: u64,
+    pub concurrency: usize,
+    pub open_only: bool,
+    pub grab_banner: bool,
+    pub no_export: bool,
+    pub output: Option<PathBuf>,
+    pub output_dir: Option<PathBuf>,
 }
 
-pub async fn run_tui(
-    initial_target: String,
-    initial_ports: String,
-    initial_format: ExportFormat,
-    timeout_ms: u64,
-    concurrency: usize,
-    output: Option<PathBuf>,
-    output_dir: Option<PathBuf>,
-) -> Result<()> {
+enum ScanUpdate {
+    Done(Result<Option<PathBuf>, String>),
+}
+
+pub async fn run_tui(cfg: TuiConfig) -> Result<()> {
     let mut guard = TerminalGuard::new()?;
 
-    let mut target = initial_target;
-    let mut ports = initial_ports;
-    let mut selected_format = initial_format;
+    let mut target = cfg.initial_target;
+    let mut ports = cfg.initial_ports;
+    let mut selected_format = cfg.initial_format;
     let mut active_field = InputField::Target;
+    let mut open_only = cfg.open_only;
+    let mut grab_banner = cfg.grab_banner;
+    let mut no_export = cfg.no_export;
 
-    let mut logs: Vec<String> =
-        vec!["Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string()];
+    let mut logs: Vec<String> = vec![
+        "Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string(),
+        "Shortcuts: Ctrl+O (nur offene Ports), Ctrl+B (Banner), Ctrl+E (Export an/aus), PgUp/PgDn (Log scrollen)."
+            .to_string(),
+    ];
+    let mut scroll_offset: usize = 0; // 0 = pinned to bottom (auto-follow)
+    let mut progress_completed: usize = 0;
+    let mut progress_total: usize = 0;
     let mut scanning = false;
     let mut scan_task: Option<JoinHandle<()>> = None;
 
-    let (log_tx, mut log_rx) = mpsc::unbounded_channel::<String>();
+    let (event_tx, mut event_rx) = mpsc::unbounded_channel::<ScanEvent>();
     let (done_tx, mut done_rx) = mpsc::unbounded_channel::<ScanUpdate>();
     let mut events = EventStream::new();
 
@@ -130,7 +147,8 @@ pub async fn run_tui(
                 .constraints([
                     Constraint::Length(3),
                     Constraint::Length(3),
-                    Constraint::Length(5),
+                    Constraint::Length(6),
+                    Constraint::Length(3),
                     Constraint::Length(1),
                     Constraint::Min(5),
                 ])
@@ -168,38 +186,79 @@ pub async fn run_tui(
                 })
                 .collect();
 
+            let format_title = format!(
+                "Exportformat (Export: {} | Nur offen: {} | Banner: {})",
+                if no_export { "AUS" } else { "AN" },
+                if open_only { "AN" } else { "AUS" },
+                if grab_banner { "AN" } else { "AUS" }
+            );
             let export_list = List::new(export_items)
-                .block(Block::default().borders(Borders::ALL).title("Exportformat"));
+                .block(Block::default().borders(Borders::ALL).title(format_title));
+
+            let ratio = if progress_total == 0 {
+                0.0
+            } else {
+                (progress_completed as f64 / progress_total as f64).clamp(0.0, 1.0)
+            };
+            let gauge_label = if progress_total == 0 {
+                "Warte auf Scan...".to_string()
+            } else {
+                format!(
+                    "{}/{} Ports ({:.0}%)",
+                    progress_completed,
+                    progress_total,
+                    ratio * 100.0
+                )
+            };
+            let progress_gauge = Gauge::default()
+                .block(Block::default().borders(Borders::ALL).title("Fortschritt"))
+                .gauge_style(Style::default().fg(Color::Green))
+                .ratio(ratio)
+                .label(gauge_label);
 
             let status_text = if scanning {
-                "Scan läuft... Drücke ESC oder Ctrl+C zum Abbrechen"
+                "Scan läuft... PgUp/PgDn: Scrollen | ESC oder Ctrl+C: Abbrechen"
             } else {
-                "TAB: Feld wechseln | ↑/↓: Format | ENTER: Scan starten | ESC: Beenden"
+                "TAB: Feld | ↑/↓: Format | Ctrl+O/B/E: Optionen | ENTER: Start | PgUp/PgDn: Log | ESC: Beenden"
             };
             let button =
                 Paragraph::new(Text::from(status_text)).style(Style::default().fg(Color::Blue));
 
-            // Show the most recent log lines that fit in the log pane.
-            let visible_height = chunks[4].height.saturating_sub(2) as usize;
-            let start_idx = logs.len().saturating_sub(visible_height);
-            let log_items: Vec<ListItem> = logs[start_idx..]
+            let visible_height = chunks[5].height.saturating_sub(2) as usize;
+            let max_scroll = logs.len().saturating_sub(visible_height);
+            let clamped_scroll = scroll_offset.min(max_scroll);
+            let end_idx = logs.len().saturating_sub(clamped_scroll);
+            let start_idx = end_idx.saturating_sub(visible_height);
+            let log_items: Vec<ListItem> = logs[start_idx..end_idx]
                 .iter()
                 .map(|line| ListItem::new(line.as_str()))
                 .collect();
+            let log_title = if clamped_scroll > 0 {
+                format!("Scan-Log (↑ {} Zeilen)", clamped_scroll)
+            } else {
+                "Scan-Log".to_string()
+            };
             let log_widget = List::new(log_items)
-                .block(Block::default().borders(Borders::ALL).title("Scan-Log"));
+                .block(Block::default().borders(Borders::ALL).title(log_title));
 
             f.render_widget(target_input, chunks[0]);
             f.render_widget(ports_input, chunks[1]);
             f.render_widget(export_list, chunks[2]);
-            f.render_widget(button, chunks[3]);
-            f.render_widget(log_widget, chunks[4]);
+            f.render_widget(progress_gauge, chunks[3]);
+            f.render_widget(button, chunks[4]);
+            f.render_widget(log_widget, chunks[5]);
         })?;
 
         tokio::select! {
-            maybe_log = log_rx.recv() => {
-                if let Some(line) = maybe_log {
-                    logs.push(line);
+            maybe_scan_ev = event_rx.recv() => {
+                if let Some(ev) = maybe_scan_ev {
+                    match ev {
+                        ScanEvent::Log(line) => logs.push(line),
+                        ScanEvent::Progress { completed, total } => {
+                            progress_completed = completed;
+                            progress_total = total;
+                        }
+                    }
                 }
             }
             maybe_done = done_rx.recv() => {
@@ -207,10 +266,11 @@ pub async fn run_tui(
                     scanning = false;
                     scan_task = None;
                     match res {
-                        Ok(path) => logs.push(format!(
+                        Ok(Some(path)) => logs.push(format!(
                             "Scan und Export abgeschlossen: {}",
                             path.display()
                         )),
+                        Ok(None) => logs.push("Scan abgeschlossen (Export deaktiviert).".to_string()),
                         Err(e) => logs.push(format!("Fehler: {}", e)),
                     }
                 }
@@ -231,8 +291,48 @@ pub async fn run_tui(
                             break;
                         }
 
+                        // Allow scrolling logs at any time (even while scanning)
+                        match key.code {
+                            KeyCode::PageUp => {
+                                scroll_offset = scroll_offset.saturating_add(5);
+                                continue;
+                            }
+                            KeyCode::PageDown => {
+                                scroll_offset = scroll_offset.saturating_sub(5);
+                                continue;
+                            }
+                            KeyCode::Home => {
+                                scroll_offset = logs.len();
+                                continue;
+                            }
+                            KeyCode::End => {
+                                scroll_offset = 0;
+                                continue;
+                            }
+                            _ => {}
+                        }
+
                         if scanning {
                             continue;
+                        }
+
+                        // Option toggles via Ctrl+<key>
+                        if key.modifiers.contains(KeyModifiers::CONTROL) {
+                            match key.code {
+                                KeyCode::Char('o') => {
+                                    open_only = !open_only;
+                                    continue;
+                                }
+                                KeyCode::Char('b') => {
+                                    grab_banner = !grab_banner;
+                                    continue;
+                                }
+                                KeyCode::Char('e') => {
+                                    no_export = !no_export;
+                                    continue;
+                                }
+                                _ => {}
+                            }
                         }
 
                         match key.code {
@@ -262,10 +362,20 @@ pub async fn run_tui(
                                 };
                                 let format = selected_format;
                                 let target_label = target.clone();
-                                let out_opt = output.clone();
-                                let out_dir_opt = output_dir.clone();
+                                let out_opt = cfg.output.clone();
+                                let out_dir_opt = cfg.output_dir.clone();
+                                let scan_opts = ScanOptions {
+                                    timeout_ms: cfg.timeout_ms,
+                                    concurrency: cfg.concurrency,
+                                    open_only,
+                                    grab_banner,
+                                };
+                                let skip_export = no_export;
 
                                 logs.clear();
+                                scroll_offset = 0;
+                                progress_completed = 0;
+                                progress_total = targets.len() * ports_vec.len();
                                 logs.push(format!(
                                     "Starte Scan für {} Ziel(e), {} Port(s)...",
                                     targets.len(),
@@ -273,27 +383,30 @@ pub async fn run_tui(
                                 ));
                                 scanning = true;
 
-                                let tx = log_tx.clone();
+                                let tx = event_tx.clone();
                                 let done = done_tx.clone();
                                 scan_task = Some(tokio::spawn(async move {
                                     let res = async {
                                         let results = scan::run_scan_async(
                                             &targets,
                                             &ports_vec,
-                                            timeout_ms,
-                                            concurrency,
+                                            scan_opts,
                                             Some(tx),
                                         )
                                         .await?;
-                                        let written = io_utils::export_results(
-                                            &results,
-                                            format,
-                                            out_opt.as_deref(),
-                                            out_dir_opt.as_deref(),
-                                            &target_label,
-                                        )
-                                        .await?;
-                                        Ok::<PathBuf, anyhow::Error>(written)
+                                        if skip_export {
+                                            Ok::<Option<PathBuf>, anyhow::Error>(None)
+                                        } else {
+                                            let written = io_utils::export_results(
+                                                &results,
+                                                format,
+                                                out_opt.as_deref(),
+                                                out_dir_opt.as_deref(),
+                                                &target_label,
+                                            )
+                                            .await?;
+                                            Ok(Some(written))
+                                        }
                                     }
                                     .await
                                     .map_err(|e| e.to_string());
