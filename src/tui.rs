@@ -20,6 +20,7 @@ use ratatui::{
     widgets::{Block, Borders, List, ListItem, Paragraph},
 };
 use std::io;
+use std::path::PathBuf;
 use std::sync::Once;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -76,8 +77,23 @@ impl Drop for TerminalGuard {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputField {
+    Target,
+    Ports,
+}
+
+impl InputField {
+    fn toggle(self) -> Self {
+        match self {
+            InputField::Target => InputField::Ports,
+            InputField::Ports => InputField::Target,
+        }
+    }
+}
+
 enum ScanUpdate {
-    Done(Result<(), String>),
+    Done(Result<PathBuf, String>),
 }
 
 pub async fn run_tui(
@@ -86,13 +102,15 @@ pub async fn run_tui(
     initial_format: ExportFormat,
     timeout_ms: u64,
     concurrency: usize,
+    output: Option<PathBuf>,
+    output_dir: Option<PathBuf>,
 ) -> Result<()> {
     let mut guard = TerminalGuard::new()?;
 
     let mut target = initial_target;
     let mut ports = initial_ports;
     let mut selected_format = initial_format;
-    let mut input_mode = 0usize;
+    let mut active_field = InputField::Target;
 
     let mut logs: Vec<String> = vec![
         "Bereit. Ziel und Ports eingeben, dann ENTER drücken.".to_string(),
@@ -120,7 +138,7 @@ pub async fn run_tui(
                 .split(size);
 
             let target_input = Paragraph::new(Text::from(target.as_str()))
-                .style(if input_mode == 0 && !scanning {
+                .style(if active_field == InputField::Target && !scanning {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
@@ -128,7 +146,7 @@ pub async fn run_tui(
                 .block(Block::default().borders(Borders::ALL).title("Zielhost / CIDR"));
 
             let ports_input = Paragraph::new(Text::from(ports.as_str()))
-                .style(if input_mode == 1 && !scanning {
+                .style(if active_field == InputField::Ports && !scanning {
                     Style::default().fg(Color::Yellow)
                 } else {
                     Style::default()
@@ -182,7 +200,10 @@ pub async fn run_tui(
                     scanning = false;
                     scan_task = None;
                     match res {
-                        Ok(()) => logs.push("Scan und Export abgeschlossen.".to_string()),
+                        Ok(path) => logs.push(format!(
+                            "Scan und Export abgeschlossen: {}",
+                            path.display()
+                        )),
                         Err(e) => logs.push(format!("Fehler: {}", e)),
                     }
                 }
@@ -209,7 +230,7 @@ pub async fn run_tui(
 
                         match key.code {
                             KeyCode::Tab => {
-                                input_mode = (input_mode + 1) % 2;
+                                active_field = active_field.toggle();
                             }
                             KeyCode::Up => {
                                 selected_format = selected_format.prev();
@@ -233,6 +254,9 @@ pub async fn run_tui(
                                     }
                                 };
                                 let format = selected_format;
+                                let target_label = target.clone();
+                                let out_opt = output.clone();
+                                let out_dir_opt = output_dir.clone();
 
                                 logs.clear();
                                 logs.push(format!(
@@ -254,8 +278,15 @@ pub async fn run_tui(
                                             Some(tx),
                                         )
                                         .await?;
-                                        io_utils::export_results(&results, format).await?;
-                                        Ok::<(), anyhow::Error>(())
+                                        let written = io_utils::export_results(
+                                            &results,
+                                            format,
+                                            out_opt.as_deref(),
+                                            out_dir_opt.as_deref(),
+                                            &target_label,
+                                        )
+                                        .await?;
+                                        Ok::<PathBuf, anyhow::Error>(written)
                                     }
                                     .await
                                     .map_err(|e| e.to_string());
@@ -263,19 +294,17 @@ pub async fn run_tui(
                                     let _ = done.send(ScanUpdate::Done(res));
                                 }));
                             }
-                            KeyCode::Char(c) => match input_mode {
-                                0 => target.push(c),
-                                1 => ports.push(c),
-                                _ => {}
+                            KeyCode::Char(c) => match active_field {
+                                InputField::Target => target.push(c),
+                                InputField::Ports => ports.push(c),
                             },
-                            KeyCode::Backspace => match input_mode {
-                                0 => {
+                            KeyCode::Backspace => match active_field {
+                                InputField::Target => {
                                     target.pop();
                                 }
-                                1 => {
+                                InputField::Ports => {
                                     ports.pop();
                                 }
-                                _ => {}
                             },
                             _ => {}
                         }

@@ -3,6 +3,7 @@ use anyhow::{Result, bail};
 use clap::{Parser, ValueEnum};
 use ipnet::IpNet;
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 #[derive(Parser, Debug)]
@@ -25,12 +26,16 @@ pub struct Opts {
     pub timeout: u64,
 
     /// concurrency (parallel connections)
-    #[arg(long, default_value_t = 200)]
+    #[arg(long, alias = "threads", default_value_t = 200)]
     pub concurrency: usize,
 
     /// export format: txt|html|zip
     #[arg(long, value_enum, default_value_t = ExportFormat::Txt)]
     pub format: ExportFormat,
+
+    /// output file path or directory (defaults to scan_<target>.<ext>)
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
 
     /// start TUI (interactive)
     #[arg(long)]

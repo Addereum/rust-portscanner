@@ -28,6 +28,8 @@ async fn main() -> Result<()> {
             opts.format,
             opts.timeout,
             opts.concurrency,
+            opts.output,
+            None,
         )
         .await?;
         return Ok(());
@@ -60,8 +62,15 @@ async fn main() -> Result<()> {
     log_task.await?;
 
     // export results
-    io_utils::export_results(&results, opts.format).await?;
+    let written = io_utils::export_results(
+        &results,
+        opts.format,
+        opts.output.as_deref(),
+        None,
+        &opts.targets,
+    )
+    .await?;
 
-    println!("Done.");
+    println!("Done. Exported to {}", written.display());
     Ok(())
 }
