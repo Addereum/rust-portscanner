@@ -2,6 +2,7 @@
 use anyhow::{Result, bail};
 use clap::{Parser, ValueEnum};
 use ipnet::IpNet;
+use serde::Deserialize;
 use std::fmt;
 use std::path::PathBuf;
 use std::str::FromStr;
@@ -10,39 +11,56 @@ use std::str::FromStr;
 #[command(
     author,
     version,
-    about = "Portscanner CLI - supports CIDR, ports, async scanning"
+    about = "Portscanner CLI - supports CIDR, ports, async scanning, TUI and user config"
 )]
 pub struct Opts {
-    /// comma separated targets, hostnames, IPs or CIDR (e.g. 192.0.2.0/28 or example.com)
-    #[arg(short, long, default_value = "127.0.0.1")]
-    pub targets: String,
+    /// comma separated targets, hostnames, IPs or CIDR (e.g. 192.0.2.0/28 or example.com) [default: 127.0.0.1]
+    #[arg(short, long)]
+    pub targets: Option<String>,
 
-    /// ports (e.g. "22,80,8000-8100")
-    #[arg(short, long, default_value = "80,443")]
-    pub ports: String,
+    /// ports or port ranges (e.g. "22,80,8000-8100") [default: 80,443]
+    #[arg(short, long)]
+    pub ports: Option<String>,
 
-    /// timeout per connect in milliseconds
-    #[arg(long, default_value_t = 300)]
-    pub timeout: u64,
+    /// timeout per connect in milliseconds [default: 300]
+    #[arg(long)]
+    pub timeout: Option<u64>,
 
-    /// concurrency (parallel connections)
-    #[arg(long, alias = "threads", default_value_t = 200)]
-    pub concurrency: usize,
+    /// concurrency (parallel connections) [default: 200]
+    #[arg(long, alias = "threads")]
+    pub concurrency: Option<usize>,
 
-    /// export format: txt|html|zip
-    #[arg(long, value_enum, default_value_t = ExportFormat::Txt)]
-    pub format: ExportFormat,
+    /// export format: txt|html|zip [default: txt]
+    #[arg(long, value_enum)]
+    pub format: Option<ExportFormat>,
 
     /// output file path or directory (defaults to scan_<target>.<ext>)
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
-    /// start TUI (interactive)
-    #[arg(long)]
+    /// start interactive TUI (overrides config)
+    #[arg(long, conflicts_with = "no_tui")]
     pub tui: bool,
+
+    /// disable TUI even if enabled in config
+    #[arg(long, conflicts_with = "tui")]
+    pub no_tui: bool,
+
+    /// path to config file (defaults to ~/.config/portscanner/config.toml)
+    #[arg(long)]
+    pub config: Option<PathBuf>,
+
+    /// write a commented example config file to the config path and exit
+    #[arg(long)]
+    pub generate_config: bool,
+
+    /// overwrite an existing config file when used with --generate-config
+    #[arg(long, requires = "generate_config")]
+    pub force: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ExportFormat {
     Txt,
     Html,
