@@ -42,11 +42,11 @@ pub struct EffectiveConfig {
 }
 
 /// Returns the platform-specific default config file path
-/// (e.g. `~/.config/portscanner/config.toml` on Linux).
+/// (e.g. `~/.config/rupos/config.toml` on Linux).
 pub fn default_config_path() -> Result<PathBuf> {
     let base = dirs::config_dir()
         .ok_or_else(|| anyhow!("could not determine platform config directory"))?;
-    Ok(base.join("portscanner").join("config.toml"))
+    Ok(base.join("rupos").join("config.toml"))
 }
 
 /// Loads `UserConfig` from `path`.
@@ -182,7 +182,7 @@ mod tests {
     fn partial_config_falls_back_to_defaults() {
         let partial =
             parse_config_str("timeout = 500\nformat = \"html\"\n", Path::new("test.toml")).unwrap();
-        let opts = Opts::parse_from(["portscanner"]);
+        let opts = Opts::parse_from(["rupos"]);
         let eff = resolve_effective_config(&opts, &partial).unwrap();
         assert_eq!(eff.timeout, 500);
         assert_eq!(eff.format, ExportFormat::Html);
@@ -206,7 +206,7 @@ tui = true
         .unwrap();
 
         let opts = Opts::parse_from([
-            "portscanner",
+            "rupos",
             "-t",
             "192.0.2.1",
             "-p",

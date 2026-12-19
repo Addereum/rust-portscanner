@@ -1,5 +1,5 @@
 [package]
-name = "portscanner"
+name = "rupos"
 version = "0.2.0"
 rust-version = "1.100.1"
 edition = "2024"
@@ -28,12 +28,12 @@ toml = "1"
 dirs = "7"
 
 [package.metadata.deb]
-name = "rust-portscanner"
+name = "rupos"
 maintainer = "Lukas Roß <contact@lukas-ross.de>"
 section = "utils"
 priority = "optional"
 depends = ["libc6 (>= 2.27)"]
-provides = ["portscanner"]
+provides = ["rupos", "portscanner"]
 conflicts = []
-replaces = []
+replaces = ["rust-portscanner"]
 license-file = "LICENSE"
