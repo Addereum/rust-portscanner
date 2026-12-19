@@ -1,6 +1,6 @@
 [package]
 name = "rupos"
-version = "0.3.0"
+version = "0.3.1"
 rust-version = "1.100.1"
 edition = "2024"
 authors = ["Lukas Roß <contact@lukas-ross.de>"]
