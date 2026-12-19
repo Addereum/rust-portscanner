@@ -70,7 +70,7 @@ pub async fn export_results(
             tokio::task::spawn_blocking(move || -> Result<(), anyhow::Error> {
                 let file = std::fs::File::create("scan_export.zip")?;
                 let mut zip = zip::ZipWriter::new(file);
-                let options = zip::write::FileOptions::default()
+                let options = zip::write::SimpleFileOptions::default()
                     .compression_method(zip::CompressionMethod::Deflated);
                 zip.start_file("scan.txt", options)?;
                 zip.write_all(txt_owned.as_bytes())?;

@@ -1,6 +1,7 @@
 [package]
 name = "portscanner"
 version = "0.1.0"
+rust-version = "1.100.1"
 edition = "2024"
 authors = ["Lukas Roß <contact@lukas-ross.de>"]
 description = "Fast port scanner with TUI, export and more"
@@ -14,12 +15,9 @@ exclude = ["/target", "/.git"]
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
-rayon = "1.8"
-colored = "2"
-ratatui = "0.26"
-crossterm = "0.27"
-zip = "0.6"
-num_cpus = "1.16"
+ratatui = "0.30.2"
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+zip = "9.10.0"
 chrono = "0.4.42"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "fs", "net"] }
 ipnet = "2"

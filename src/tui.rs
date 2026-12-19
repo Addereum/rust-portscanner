@@ -48,7 +48,7 @@ pub fn start_tui() -> io::Result<(String, String, &'static str, Sender<String>)>
 
     loop {
         terminal.draw(|f| {
-            let size = f.size();
+            let size = f.area();
             let chunks = Layout::default()
                 .direction(Direction::Vertical)
                 .margin(2)
